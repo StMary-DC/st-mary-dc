@@ -402,66 +402,138 @@
       : t("Next: ", "التالي: ") + name + " · " + countdownText(st.start - now);
   }
 
-  /* ---------- Upcoming Events (Home): next four from the weekly schedule ----------
-     Same schedule as the Worship page calendar (stmarydc.org "Worship & Events").
-     day: 0 = Sunday … 6 = Saturday */
-  var WEEKLY_EVENTS = [
-    { day: 0, start: "06:30", end: "09:15", name: ["Holy Liturgy", "القداس الإلهي"], where: ["In church", "في الكنيسة"], link: "worship.html#schedule" },
-    { day: 0, start: "20:30", end: "21:30", name: ["Prayer Meeting", "اجتماع الصلاة"], where: ["Online", "أونلاين"], link: "ministries.html#prayer-meeting" },
-    { day: 1, start: "19:00", end: "20:00", name: ["Youth Academy (Grades 7–12)", "أكاديمية الشباب (الصفوف 7–12)"], where: ["Zoom only", "زووم فقط"], link: "ministries.html#youth" },
-    { day: 5, start: "05:00", end: "07:00", name: ["Holy Liturgy", "القداس الإلهي"], where: ["Sanctuary", "الكنيسة"], link: "worship.html#schedule" },
-    { day: 5, start: "17:00", end: "18:00", name: ["Children’s Academy (Grades 3–6)", "أكاديمية الأطفال (الصفوف 3–6)"], where: ["Zoom only", "زووم فقط"], link: "ministries.html#sunday-school" },
-    { day: 5, start: "19:00", end: "20:00", name: ["Adults’ Academy (Arabic)", "أكاديمية الكبار (بالعربية)"], where: ["Zoom only", "زووم فقط"], link: "ministries.html#adult-academy" },
-    { day: 5, start: "19:45", end: "21:00", name: ["Youth Academy (English)", "أكاديمية الشباب (بالإنجليزية)"], where: ["Church basement / Zoom", "قبو الكنيسة / زووم"], link: "ministries.html#youth-english" },
-    { day: 6, start: "08:15", end: "11:15", name: ["Saturday Liturgy", "قداس السبت"], where: ["In church", "في الكنيسة"], link: "worship.html#schedule" },
-    { day: 6, start: "11:30", end: "12:30", name: ["Services", "صلوات"], where: ["After the Saturday Liturgy", "بعد قداس السبت"], link: "worship.html#schedule" },
-    { day: 6, start: "13:00", end: "16:00", name: ["Vespers & Midnight Praises", "عشية وتسبحة نصف الليل"], where: ["In church", "في الكنيسة"], link: "worship.html#schedule" }
-  ];
+/* ---------- Upcoming Events from Google Calendar ---------- */
+var upcomingEvents = null;
+var upcomingError = false;
+var upcomingRequestStarted = false;
 
-  function clock(hhmm) {
-    var p = hhmm.split(":"), h = +p[0], m = p[1];
-    var ampm = h < 12 ? t("AM", "ص") : t("PM", "م");
-    return { text: ((h + 11) % 12 + 1) + ":" + m, ampm: ampm };
-  }
-  function timeRange(a, b) {
-    var x = clock(a), y = clock(b);
-    return x.ampm === y.ampm ? x.text + " – " + y.text + " " + y.ampm
-                             : x.text + " " + x.ampm + " – " + y.text + " " + y.ampm;
-  }
+function loadUpcoming() {
+  if (upcomingRequestStarted || !$("[data-upcoming]")) return;
+  upcomingRequestStarted = true;
 
-  function renderUpcoming(now) {
-    var list = $("[data-upcoming]");
-    if (!list) return;
-    var locale = lang === "ar" ? "ar-EG-u-nu-latn" : "en-US";
-    var items = [];
-    for (var i = 0; i < 14 && items.length < 4; i++) {
-      var day = addDays(midnight(now), i);
-      WEEKLY_EVENTS.filter(function (ev) { return ev.day === day.getDay(); }).forEach(function (ev) {
-        if (items.length < 4 && at(day, ev.end) > now) items.push({ ev: ev, day: day, i: i });
-      });
-    }
-    list.innerHTML = "";
-    items.forEach(function (item) {
-      var ev = item.ev, day = item.day;
-      var when = item.i === 0 ? t("Today", "اليوم") : item.i === 1 ? t("Tomorrow", "غدًا")
-               : day.toLocaleDateString(locale, { weekday: "long" });
-      var li = document.createElement("li");
-      li.className = "event";
-      li.innerHTML =
-        '<div class="event-date"><span class="m"></span><span class="d"></span></div>' +
-        '<div><h3></h3><p></p></div>' +
-        '<a class="btn btn--ghost btn--sm"></a>';
-      $(".m", li).textContent = day.toLocaleDateString(locale, { month: lang === "ar" ? "long" : "short" });
-      $(".d", li).textContent = (day.getDate() < 10 ? "0" : "") + day.getDate();
-      $("h3", li).textContent = t(ev.name[0], ev.name[1]);
-      $("p", li).textContent = when + " · " + timeRange(ev.start, ev.end) + " · " + t(ev.where[0], ev.where[1]);
-      var a = $("a", li);
-      a.href = ev.link;
-      a.textContent = t("Details", "التفاصيل");
-      list.appendChild(li);
+  fetch("/.netlify/functions/upcoming-events")
+    .then(function (response) {
+      if (!response.ok) throw new Error("Calendar unavailable");
+      return response.json();
+    })
+    .then(function (data) {
+      if (!data || !Array.isArray(data.events)) {
+        throw new Error("Invalid calendar response");
+      }
+      upcomingEvents = data.events;
+      renderUpcoming();
+    })
+    .catch(function () {
+      upcomingError = true;
+      renderUpcoming();
     });
+}
+
+function renderUpcoming() {
+  var list = $("[data-upcoming]");
+  if (!list) return;
+
+  list.innerHTML = "";
+
+  if (upcomingError) {
+    var errorItem = document.createElement("li");
+    errorItem.textContent = t(
+      "Events are temporarily unavailable. Please see the full church calendar.",
+      "الأحداث غير متاحة مؤقتًا. يرجى مراجعة تقويم الكنيسة."
+    );
+    list.appendChild(errorItem);
+    return;
   }
 
+  if (!upcomingEvents) {
+    list.textContent = t(
+      "Loading upcoming events...",
+      "جارٍ تحميل الأحداث القادمة..."
+    );
+    return;
+  }
+
+  if (!upcomingEvents.length) {
+    var empty = document.createElement("li");
+    empty.textContent = t(
+      "No upcoming events are currently listed.",
+      "لا توجد أحداث قادمة حاليًا."
+    );
+    list.appendChild(empty);
+    return;
+  }
+
+  var locale = lang === "ar" ? "ar-EG-u-nu-latn" : "en-US";
+
+  function formatDate(date, options) {
+    return new Intl.DateTimeFormat(
+      locale,
+      Object.assign({ timeZone: "America/New_York" }, options)
+    ).format(date);
+  }
+
+  upcomingEvents.slice(0, 5).forEach(function (ev) {
+    var start = new Date(ev.start);
+    var end = new Date(ev.end);
+
+    if (isNaN(start.getTime())) return;
+
+    var li = document.createElement("li");
+    li.className = "event";
+
+    li.innerHTML =
+      '<div class="event-date">' +
+      '<span class="m"></span><span class="d"></span>' +
+      '</div>' +
+      '<div><h3></h3><p></p></div>' +
+      '<a class="btn btn--ghost btn--sm"></a>';
+
+    $(".m", li).textContent = formatDate(start, {
+      month: "short"
+    });
+
+    $(".d", li).textContent = formatDate(start, {
+      day: "2-digit"
+    });
+
+    $("h3", li).textContent = ev.title || "Church Event";
+
+    var dateText = formatDate(start, {
+      weekday: "long",
+      month: "short",
+      day: "numeric"
+    });
+
+    var timeText = ev.allDay
+      ? t("All day", "طوال اليوم")
+      : formatDate(start, {
+          hour: "numeric",
+          minute: "2-digit"
+        }) + " – " + formatDate(end, {
+          hour: "numeric",
+          minute: "2-digit"
+        });
+
+    $("p", li).textContent =
+      dateText + " · " + timeText +
+      (ev.location ? " · " + ev.location : "");
+
+    var link = $("a", li);
+    var hasUrl = /^https:\/\//.test(ev.url || "");
+
+    link.href = hasUrl ? ev.url : "worship.html#calendar";
+    link.textContent = t("Details", "التفاصيل");
+
+    if (hasUrl) {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+
+    list.appendChild(li);
+  });
+}
+
+   
   /* ---------- Saint of the Day & Today's Readings (Home) ----------
      Data: js/readings-data.js (window.ST_MARY_READINGS), collected once a year
      from CopticChurch.net. Each date holds saint names + reading references
@@ -513,7 +585,7 @@
     renderFastBanner(now);
     renderToday(now);
     renderLivePill(now);
-    renderUpcoming(now);
+    renderUpcoming();
     renderReadings(now);
   }
 
@@ -1520,7 +1592,8 @@
   try { saved = localStorage.getItem(STORAGE_KEY) || "en"; } catch (e) { /* ignore */ }
   initCalendar();
   setLanguage(saved, false);
-
+loadUpcoming();
+   
   // Keep the countdown fresh (not needed when previewing a fixed date)
   if (!previewing) setInterval(renderDated, 30000);
 
